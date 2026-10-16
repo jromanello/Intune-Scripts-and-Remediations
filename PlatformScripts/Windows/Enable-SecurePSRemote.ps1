@@ -1,25 +1,43 @@
-function Set-PoshSSLCert {
-    # Set WinRM
-    Set-Service WinRM -StartMode Automatic
-    Enable-PSRemoting
+<#
+.SYNOPSIS
+    Configures PowerShell Remoting over HTTPS (WinRM SSL listener).
+.DESCRIPTION
+    =============================================================================
+    CONFIGURATION REQUIRED BEFORE PRODUCTION DEPLOYMENT:
+    - Update $rootCA with your organization's internal Certificate Authority name
+      (e.g., "CORP-ISSUING-CA" or "CONTOSO-ROOT-CA").
+    - Ensure endpoints have line-of-sight to your PKI/Domain Controller to enroll
+      the machine certificate via auto-enrollment (gpupdate).
+    =============================================================================
+#>
 
-    # Remove any existing WinRM listeners
+# =============================================================================
+# ENVIRONMENT CONFIGURATION - REPLACE WITH YOUR ORGANIZATION'S REAL VALUES
+# =============================================================================
+$rootCA = "YOUR_INTERNAL_CA_NAME" # <-- Set to your internal CA name (e.g., "CORP-CA")
+# =============================================================================
+
+function Set-PoshSSLCert {
+    # Set WinRM service to start automatically
+    Set-Service WinRM -StartMode Automatic
+    Enable-PSRemoting -Force -SkipNetworkProfileCheck
+
+    # Remove any existing conflicting WinRM listeners
     Get-ChildItem WSMan:\localhost\listener | Where-Object {$_.Keys -like "Transport=HTTP*"} | Remove-Item -Recurse -Force
 
-    # Setup the WinRM HTTPS listener with the cert
+    # Setup the WinRM HTTPS listener with the machine certificate
     New-Item -Path WSMan:\Localhost\Listener -Transport HTTPS -Address * -CertificateThumbprint $certThumbprint -HostName $hostname -Force 
     netsh advfirewall firewall add rule name="Windows Remote Management (HTTPS-In)" dir=in action=allow protocol=TCP localport=5986
 
-    # Add friendly name
+    # Add friendly name for identification
     $certinfo.FriendlyName = 'SSL PS Remoting'
 }
 
-# Params
-$rootCA = "Scotland-CA"
-
-# Vars
+# Resolve computer hostname
 $hostname = ([System.Net.Dns]::GetHostByName(($env:computerName))).Hostname
-$certinfo = (Get-ChildItem -Path Cert:\LocalMachine\My | Where-Object {($_.Subject -Like "CN=$hostname*") -and ($_.Issuer -Like "CN=$RootCA*")})
+
+# Search for machine certificate issued by the internal CA
+$certinfo = (Get-ChildItem -Path Cert:\LocalMachine\My | Where-Object {($_.Subject -Like "CN=$hostname*") -and ($_.Issuer -Like "CN=$rootCA*")})
 $certThumbprint = $certinfo.Thumbprint
 $friendlyName = $certinfo.FriendlyName
 
@@ -27,7 +45,14 @@ $friendlyName = $certinfo.FriendlyName
 if (($certThumbprint) -and (!$friendlyName)) {
     Set-PoShSSLCert
 } elseif (!$certThumbprint) {
-    # If there is no thumbprint then pull the cert down then register it
+    # If no certificate is found, trigger Group Policy update to request from CA, then register
     echo n | gpupdate /force
-    Set-PoShSSLCert
+    $certinfo = (Get-ChildItem -Path Cert:\LocalMachine\My | Where-Object {($_.Subject -Like "CN=$hostname*") -and ($_.Issuer -Like "CN=$rootCA*")})
+    $certThumbprint = $certinfo.Thumbprint
+    if ($certThumbprint) {
+        Set-PoShSSLCert
+    } else {
+        Write-Warning "No machine certificate found from CA '$rootCA'. WinRM HTTPS listener could not be established."
+        exit 1
+    }
 }

@@ -2,7 +2,11 @@
 .SYNOPSIS
     Removes the ManageEngine Endpoint Central Self Service Portal desktop and start menu shortcuts.
 .DESCRIPTION
-    Ensures end users are not confused by ManageEngine links when Freshservice is the primary IT portal.
+    =============================================================================
+    CONFIGURATION NOTE:
+    - This script removes legacy Endpoint Central Self Service shortcuts from public
+      desktops and the Start Menu when migrating to a new primary IT service portal.
+    =============================================================================
 #>
 
 $shortcuts = @(

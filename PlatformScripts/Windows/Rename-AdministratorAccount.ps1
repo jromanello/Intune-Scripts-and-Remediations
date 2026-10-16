@@ -1,19 +1,28 @@
 <#
 .SYNOPSIS
-    Renames the built-in local Administrator account to 'LocAdmin'.
+    Renames the built-in local Administrator account and removes legacy admin accounts.
 .DESCRIPTION
-    Queries the local administrators group and renames the built-in Administrator (RID 500)
-    account to 'LocAdmin'. If 'LocAdmin' already exists, it cleans up conflicts first.
+    =============================================================================
+    CONFIGURATION REQUIRED BEFORE PRODUCTION DEPLOYMENT:
+    - Set $NewName to your organization's standardized local admin account name
+      (e.g., 'LocalAdmin', 'CorpAdmin', etc.).
+    - Set $RemoveOther to any legacy administrator username that should be cleaned
+      up across the fleet, or set to $null if not applicable.
+    =============================================================================
 #>
 
 [CmdletBinding()]
 param(
-    [string]$NewName = 'LocAdmin',
-    [string]$RemoveOther = 'IT Admin'
+    # =========================================================================
+    # PARAMETER CONFIGURATION - REPLACE WITH YOUR ORGANIZATION'S REAL VALUES
+    # =========================================================================
+    [string]$NewName = 'YOUR_LOCAL_ADMIN_NAME',       # <-- e.g., 'LocAdmin'
+    [string]$RemoveOther = 'LEGACY_ADMIN_TO_REMOVE'   # <-- e.g., 'OldAdmin' or $null
+    # =========================================================================
 )
 
 try {
-    # Get local group members
+    # Get local group members via ADSI
     $administratorsGroup = @(([ADSI]"WinNT://./Administrators").psbase.Invoke('Members') | ForEach-Object {
         $_.GetType().InvokeMember('AdsPath','GetProperty',$null,$($_),$null)
     }) -match '^WinNT'
@@ -35,7 +44,7 @@ try {
         Write-Output "Built-in Administrator account already renamed or not found."
     }
 
-    if ($RemoveOther) {
+    if ($RemoveOther -and ($RemoveOther -ne 'LEGACY_ADMIN_TO_REMOVE')) {
         $other = $administratorsGroup | Where-Object { $_ -eq "$env:computername/$RemoveOther" }
         if ($other) {
             $accountToRemove = ($other -split '/')[-1]

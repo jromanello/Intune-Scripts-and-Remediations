@@ -1,21 +1,24 @@
 <#
 .SYNOPSIS
-    Remediates pending reboot state by safely executing or scheduling an overnight reboot.
+    [RETIRED / REFERENCE ONLY] Remediates pending reboot state by safely scheduling an overnight reboot.
 .DESCRIPTION
-    Ensures that reboots NEVER disrupt users during working hours:
-    - If executed during overnight maintenance hours (00:00 - 05:00):
-        Initiates a restart with a 5-minute (300s) countdown warning.
-    - If executed during daytime hours:
-        Registers a one-time SYSTEM scheduled task ('Intune-Overnight-Reboot') to trigger
-        the 5-minute countdown restart at 02:00 AM the next morning.
-    
-    Exit 0 = Successfully executed or scheduled overnight reboot.
+    =============================================================================
+    CONFIGURATION REQUIRED BEFORE PRODUCTION DEPLOYMENT:
+    - Update $shutdownComment with your organization's IT broadcast message.
+    - NOTE: Automated reboot scripts are retired in favor of native Windows Autopatch
+      and Windows Update for Business Active Hours. Retained for architectural reference.
+    =============================================================================
 #>
 
 $currentHour = (Get-Date).Hour
 $taskName = "Intune-Overnight-Reboot"
 $countdownSeconds = 300 # 5 minutes warning
-$shutdownComment = "Northbrook Park District IT: Scheduled restart in 5 minutes to complete critical system updates. Please save your work."
+
+# =============================================================================
+# NOTIFICATION CONFIGURATION - REPLACE WITH YOUR ORGANIZATION'S REAL VALUES
+# =============================================================================
+$shutdownComment = "IT Department: Scheduled restart in 5 minutes to complete critical system updates. Please save your work."
+# =============================================================================
 
 function Show-UserNotificationAndReboot {
     param([int]$Seconds, [string]$Comment)
@@ -47,7 +50,7 @@ try {
         $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\shutdown.exe" -Argument $actionArgs
         $trigger = New-ScheduledTaskTrigger -Once -At $targetTime
         $principal = New-ScheduledTaskPrincipal -UserId "NT AUTHORITY\SYSTEM" -LogonType ServiceAccount -RunLevel Highest
-        $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
+        $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
 
         Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force -ErrorAction Stop | Out-Null
         $registered = $true
