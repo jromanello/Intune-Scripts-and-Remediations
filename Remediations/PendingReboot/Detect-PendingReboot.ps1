@@ -1,12 +1,17 @@
 <#
 .SYNOPSIS
-    Detects if Windows has a pending reboot flag set.
+    Detects if Windows has a pending reboot flag set (Reporting Only).
 .DESCRIPTION
     Checks standard Component Based Servicing (CBS), Windows Update,
     Session Manager (PendingFileRenameOperations), and Intune Management Extension registry locations.
-    Emits the specific reasons to STDOUT for Intune Proactive Remediation reporting.
-    Exit 0 = Compliant (No reboot needed)
-    Exit 1 = Non-Compliant (Reboot pending)
+    Emits the specific pending reasons to STDOUT for Intune Proactive Remediation reporting.
+    
+    Architecture Note: Operates as a Detection-Only script. Automated remediation is intentionally
+    omitted to prevent forced user disruptions, relying on native Windows Autopatch / Windows Update
+    Active Hours and restart notification deadlines to handle restarts gracefully.
+    
+    Exit 0 = Compliant (No reboot pending)
+    Exit 1 = Non-Compliant / Action Required (Reboot pending)
 #>
 
 $rebootReasons = [System.Collections.Generic.List[string]]::new()
