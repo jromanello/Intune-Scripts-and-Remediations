@@ -11,74 +11,88 @@
 
     Intune Execution Model:
       - Context: Runs as SYSTEM (Elevated)
-      - Exit Code 0: Compliant (already restricted, successfully applied, or no WLAN hardware present)
+      - Exit Code 0: Compliant (already restricted, successfully applied, or no WLAN hardware/service present)
       - Exit Code 1: Non-Compliant / Execution failure
 #>
 
 $ErrorActionPreference = 'Stop'
 
 function Test-ProfileCreationRestricted {
-    $WlanSettings = & netsh.exe wlan show settings 2>&1
-    $CommandExitCode = $LASTEXITCODE
-
-    if ($CommandExitCode -ne 0) {
-        throw "Unable to read WLAN settings via netsh. Exit code: $CommandExitCode"
+    # 1. Check if the Wireless AutoConfig service exists and is running
+    $wlanService = Get-Service -Name 'WlanSvc' -ErrorAction SilentlyContinue
+    if (-not $wlanService -or $wlanService.Status -ne 'Running') {
+        Write-Output "Wireless AutoConfig Service (WlanSvc) is not running. WLAN profile creation not applicable (Compliant)."
+        return $true
     }
 
-    $ProfileCreationSetting = @(
-        $WlanSettings |
-            Where-Object { $_ -match 'all user profile' }
-    )
+    # 2. Query createalluserprofile setting directly
+    $output = & netsh.exe wlan show createalluserprofile 2>&1
+    $exitCode = $LASTEXITCODE
+    $outputText = $output -join ' '
 
-    if ($ProfileCreationSetting.Count -eq 0) {
-        throw 'Unable to locate the all-user profile creation setting in netsh output.'
+    # If no wireless interface exists or service is inactive, treat as compliant / not applicable
+    if ($outputText -match 'not running|no wireless interface|not supported') {
+        Write-Output "No active wireless interface or service present. WLAN restriction not applicable (Compliant)."
+        return $true
     }
 
-    $SettingText = $ProfileCreationSetting -join ' '
-    Write-Output "Current Setting: $SettingText"
+    if ($exitCode -ne 0) {
+        throw "Unable to query WLAN profile restriction via netsh. Exit code: $exitCode. Output: $outputText"
+    }
 
-    # Restricted state is represented by 'only' (group policy only) or 'not allowed' / 'disabled'
-    return ($SettingText -match 'not allowed|disabled|only')
+    Write-Output "Current Setting: $outputText"
+
+    # Restricted state: 'not allowed' or 'only group policy'
+    return ($outputText -match 'not allowed|disabled|only')
 }
 
 try {
-    # 1. Hardware Guardrail: If no physical Wi-Fi adapter exists on the endpoint, exit cleanly
-    $wifiAdapter = Get-NetAdapter -ErrorAction SilentlyContinue |
-        Where-Object { $_.PhysicalMediaType -eq 'Native 802.11' -or $_.MediaType -eq 'Native 802.11' -or $_.InterfaceDescription -match 'Wi-Fi|Wireless|802\.11' }
+    # 1. Hardware Guardrail: Check for physical Wi-Fi network adapters
+    $wifiAdapters = @(
+        Get-NetAdapter -ErrorAction SilentlyContinue |
+            Where-Object { 
+                $_.PhysicalMediaType -match '802\.11' -or 
+                $_.MediaType -match '802\.11' -or 
+                $_.InterfaceDescription -match 'Wi-Fi|Wireless|802\.11|WLAN'
+            }
+    )
 
-    if (-not $wifiAdapter) {
-        Write-Output "No physical Wi-Fi adapters detected on this device. WLAN restriction not applicable."
+    if ($wifiAdapters.Count -eq 0) {
+        Write-Output "No physical Wi-Fi adapters detected on this device. WLAN restriction not applicable (Compliant)."
         exit 0
     }
+    else {
+        Write-Output "Detected $($wifiAdapters.Count) Wi-Fi adapter(s): $(($wifiAdapters.Name) -join ', ')."
 
-    # 2. Check whether restriction is already active
-    if (Test-ProfileCreationRestricted) {
-        Write-Output "Already compliant. All-user Wi-Fi profile creation is restricted."
+        # 2. Check whether restriction is already active
+        if (Test-ProfileCreationRestricted) {
+            Write-Output "Already compliant. All-user Wi-Fi profile creation is restricted."
+            exit 0
+        }
+
+        # 3. Apply restriction
+        Write-Output "Applying restriction: netsh.exe wlan set createalluserprofile enabled=no"
+        $setResult = & netsh.exe wlan set createalluserprofile enabled=no 2>&1
+        $setExitCode = $LASTEXITCODE
+
+        if ($setResult) {
+            Write-Output ($setResult -join [Environment]::NewLine)
+        }
+
+        if ($setExitCode -ne 0) {
+            throw "Failed to apply restriction via netsh. Exit code: $setExitCode"
+        }
+
+        # 4. Verify post-application
+        if (-not (Test-ProfileCreationRestricted)) {
+            throw "Verification failed: all-user profile creation is still permitted."
+        }
+
+        Write-Output "Successfully applied and verified all-user Wi-Fi profile restriction."
         exit 0
     }
-
-    # 3. Apply restriction
-    Write-Output "Applying restriction: netsh.exe wlan set createalluserprofile enabled=no"
-    $CommandOutput = & netsh.exe wlan set createalluserprofile enabled=no 2>&1
-    $CommandExitCode = $LASTEXITCODE
-
-    if ($CommandOutput) {
-        Write-Output ($CommandOutput -join [Environment]::NewLine)
-    }
-
-    if ($CommandExitCode -ne 0) {
-        throw "Failed to apply restriction via netsh. Exit code: $CommandExitCode"
-    }
-
-    # 4. Verify post-application
-    if (-not (Test-ProfileCreationRestricted)) {
-        throw "Verification failed: all-user profile creation still reported as enabled."
-    }
-
-    Write-Output "Successfully applied and verified all-user Wi-Fi profile restriction."
-    exit 0
 }
 catch {
-    Write-Error "Script execution failed: $($_.Exception.Message)"
+    Write-Output "Script execution failed: $($_.Exception.Message)"
     exit 1
 }
